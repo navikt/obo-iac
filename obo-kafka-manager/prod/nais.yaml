@@ -6,7 +6,7 @@ metadata:
   labels:
     team: obo
 spec:
-  image: europe-north1-docker.pkg.dev/nais-management-233d/poao/kafka-manager:latest
+  image: europe-north1-docker.pkg.dev/nais-management-233d/poao/kafka-manager:2026.11.30-13.02-b732f1d
   port: 8080
   ingresses:
     - https://obo-kafka-manager.intern.nav.no
