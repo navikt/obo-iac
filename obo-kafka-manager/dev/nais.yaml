@@ -6,7 +6,7 @@ metadata:
   labels:
     team: obo
 spec:
-  image: europe-north1-docker.pkg.dev/nais-management-233d/poao/kafka-manager:2026.10.16-08.53-818e6ab
+  image: europe-north1-docker.pkg.dev/nais-management-233d/poao/kafka-manager:latest
   port: 8080
   ingresses:
     - https://obo-kafka-manager.intern.dev.nav.no
@@ -24,11 +24,10 @@ spec:
     max: 1  # 1 instance is required since in-memory session management is used
     cpuThresholdPercentage: 75
   resources:
-    limits:
-      cpu: "1"
-      memory: 1024Mi
     requests:
-      cpu: 250m
+      cpu: 50m
+      memory: 320Mi
+    limits:
       memory: 512Mi
   azure:
     application:
@@ -116,10 +115,10 @@ spec:
               "valueDeserializerType": "STRING"
             },
             {
-             "name": "pto.oppfolging-startet-v1",
-             "location": "AIVEN",
-             "keyDeserializerType": "STRING",
-             "valueDeserializerType": "STRING"
+              "name": "pto.oppfolging-startet-v1",
+              "location": "AIVEN",
+              "keyDeserializerType": "STRING",
+              "valueDeserializerType": "STRING"
             },
             {
               "name": "pto.siste-14a-vedtak-v1",
@@ -147,12 +146,6 @@ spec:
             },
             {
               "name": "teamarenanais.aapen-arena-gruppeaktivitetendret-v1-q1",
-              "location": "AIVEN",
-              "keyDeserializerType": "STRING",
-              "valueDeserializerType": "STRING"
-            },
-            {
-              "name": "teamarenanais.aapen-arena-tiltaksaktivitetendret-v1-q1",
               "location": "AIVEN",
               "keyDeserializerType": "STRING",
               "valueDeserializerType": "STRING"
@@ -284,10 +277,10 @@ spec:
               "valueDeserializerType": "AVRO"
             },
             {
-               "name": "teampam.samtykke-status-1",
-               "location": "AIVEN",
-               "keyDeserializerType": "STRING",
-               "valueDeserializerType": "AVRO"
+              "name": "teampam.samtykke-status-1",
+              "location": "AIVEN",
+              "keyDeserializerType": "STRING",
+              "valueDeserializerType": "AVRO"
             },
             {
               "name": "teamarenanais.aapen-arena-aogruppeaktivitetendret-v1-q1",
@@ -335,13 +328,31 @@ spec:
               "name": "pto.vedtak-14a-statusendring-v1",
               "location": "AIVEN",
               "keyDeserializerType": "STRING",
-              "valueDeserializerType": "STRING" 
+              "valueDeserializerType": "STRING"
             },
             {
               "name": "obo.ytelser-v1",
               "location": "AIVEN",
               "keyDeserializerType": "STRING",
-              "valueDeserializerType": "STRING" 
+              "valueDeserializerType": "STRING"
+            },
+            {
+              "name": "paw.arbeidssokerperioder-v1",
+              "location": "AIVEN",
+              "keyDeserializerType": "AVRO",
+              "valueDeserializerType": "AVRO"
+            },
+            {
+              "name": "paw.opplysninger-om-arbeidssoeker-v1",
+              "location":  "AIVEN",
+              "keyDeserializerType": "AVRO",
+              "valueDeserializerType": "AVRO"
+            },
+            {
+              "name": "paw.arbeidssoker-profilering-v1",
+              "location":  "AIVEN",
+              "keyDeserializerType": "AVRO",
+              "valueDeserializerType": "AVRO"
             }
           ]
         }
