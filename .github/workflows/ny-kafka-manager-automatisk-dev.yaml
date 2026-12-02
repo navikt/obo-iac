@@ -1,0 +1,266 @@
+name: Update kafka-manager in dev
+
+on:
+  schedule:
+    - cron: "23 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: update-kafka-manager-dev
+  cancel-in-progress: false
+
+env:
+  BASE_BRANCH: main
+  UPDATE_BRANCH: chore/update-kafka-manager-dev
+  SOURCE_RELEASE_REPOSITORY: navikt/kafka-manager
+  TARGET_FILE: obo-kafka-manager/dev/nais.yaml
+  IMAGE_REPOSITORY: europe-north1-docker.pkg.dev/nais-management-233d/poao/kafka-manager
+
+jobs:
+  update:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Update release pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import re
+          import subprocess
+          import tempfile
+          import time
+          from urllib.parse import quote
+
+          repository = os.environ["GITHUB_REPOSITORY"]
+          base_branch = os.environ["BASE_BRANCH"]
+          update_branch = os.environ["UPDATE_BRANCH"]
+          source = os.environ["SOURCE_RELEASE_REPOSITORY"]
+          target = os.environ["TARGET_FILE"]
+          image = os.environ["IMAGE_REPOSITORY"]
+          root = f"repos/{repository}"
+          bot = "github-actions[bot]"
+          marker = "<!-- obo-iac:kafka-manager-dev -->"
+          tag_pattern = r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}"
+          image_pattern = re.compile(
+              rf"^(  image:[ \t]+{re.escape(image)}:)"
+              rf"(?P<tag>{tag_pattern})(?P<suffix>[ \t]*)$",
+              re.MULTILINE,
+          )
+
+          def api(endpoint, method="GET", data=None, paginate=False):
+              command = ["gh", "api", "--method", method, endpoint]
+              if paginate:
+                  command.extend(["--paginate", "--slurp"])
+              if data is not None:
+                  command.extend(["--input", "-"])
+              output = subprocess.check_output(
+                  command, input=json.dumps(data) if data is not None else None, text=True
+              )
+              return json.loads(output)
+
+          def list_all(endpoint):
+              return [item for page in api(endpoint, paginate=True) for item in page]
+
+          def fail(message):
+              raise SystemExit(f"::error::{message}")
+
+          def summary(message):
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
+                  output.write(message + "\n")
+
+          def read_file(ref):
+              result = api(f"{root}/contents/{target}?ref={quote(ref, safe='')}")
+              if result["type"] != "file" or result["encoding"] != "base64":
+                  fail(f"Expected a base64-encoded file at {target}.")
+              text = base64.b64decode(result["content"]).decode("utf-8")
+              if len(re.findall(r"^  image:", text, re.MULTILINE)) != 1:
+                  fail(f"Expected exactly one spec.image line in {target}.")
+              matches = list(image_pattern.finditer(text))
+              if len(matches) != 1:
+                  fail(f"Expected exactly one pinned {image} image in {target}.")
+              return result["sha"], text, matches[0].group("tag")
+
+          def with_tag(text, tag):
+              return image_pattern.sub(
+                  lambda match: match.group(1) + tag + match.group("suffix"), text
+              )
+
+          def branch_sha():
+              return api(f"{root}/git/ref/heads/{update_branch}")["object"]["sha"]
+
+          def verify_branch(head_sha):
+              pages = api(
+                  f"{root}/compare/{base_sha}...{head_sha}?per_page=100", paginate=True
+              )
+              commits = [commit for page in pages for commit in page["commits"]]
+              if len(commits) != pages[0]["total_commits"]:
+                  fail("Could not inspect every update-branch commit.")
+              for commit in commits:
+                  author = commit["author"] or {}
+                  if author.get("login") != bot or not commit["commit"]["verification"]["verified"]:
+                      fail("The update branch contains a commit not verified as the Actions bot.")
+              if any(file["filename"] != target for file in pages[0]["files"]):
+                  fail("The update branch changes files outside the dev manifest.")
+              blob_sha, text, tag = read_file(head_sha)
+              if with_tag(text, release_tag) != desired_text:
+                  fail("The update branch contains other manifest changes or is out of date with main.")
+              return blob_sha, text, tag
+
+          def delete_previous_branch(expected_sha):
+              # After squash-merge, start fresh; a lease protects concurrent branch edits.
+              with tempfile.TemporaryDirectory() as directory:
+                  subprocess.run(["git", "init", "--quiet", directory], check=True)
+                  subprocess.run(
+                      [
+                          "git", "-C", directory,
+                          "-c", "credential.helper=",
+                          "-c", "credential.helper=!gh auth git-credential",
+                          "push", "--porcelain",
+                          f"--force-with-lease=refs/heads/{update_branch}:{expected_sha}",
+                          f"https://github.com/{repository}.git",
+                          f":refs/heads/{update_branch}",
+                      ],
+                      check=True,
+                  )
+
+          release = api(f"repos/{source}/releases/latest")
+          release_tag = release["tag_name"]
+          if (
+              not isinstance(release_tag, str)
+              or not re.fullmatch(tag_pattern, release_tag)
+              or release["draft"]
+              or release["prerelease"]
+          ):
+              fail("Expected a published release with a valid Docker image tag.")
+
+          base_sha = api(f"{root}/git/ref/heads/{base_branch}")["object"]["sha"]
+          _, base_text, old_tag = read_file(base_sha)
+          desired_text = with_tag(base_text, release_tag)
+          owner = repository.split("/")[0]
+          head_filter = quote(f"{owner}:{update_branch}", safe="")
+          pull_requests = list_all(
+              f"{root}/pulls?state=open&base={base_branch}&head={head_filter}&per_page=100"
+          )
+          if len(pull_requests) > 1:
+              fail("Expected at most one update pull request.")
+          pull_request = pull_requests[0] if pull_requests else None
+          if pull_request and (
+              pull_request["user"]["login"] != bot
+              or marker not in (pull_request["body"] or "")
+              or pull_request["head"]["repo"]["full_name"] != repository
+          ):
+              fail("The existing pull request does not belong to this automation.")
+
+          refs = list_all(f"{root}/git/matching-refs/heads/{update_branch}")
+          head_sha = next(
+              (ref["object"]["sha"] for ref in refs if ref["ref"] == f"refs/heads/{update_branch}"),
+              None,
+          )
+          if pull_request and (
+              head_sha is None or head_sha != pull_request["head"]["sha"]
+          ):
+              fail("The update branch changed while inspecting the pull request; retry.")
+
+          branch_file = None
+          if head_sha and (pull_request or old_tag != release_tag):
+              branch_file = verify_branch(head_sha)
+
+          if old_tag == release_tag:
+              if pull_request:
+                  api(f"{root}/pulls/{pull_request['number']}", "PATCH", {"state": "closed"})
+                  summary(f"Closed obsolete pull request: {pull_request['html_url']}")
+              summary(f"Dev already uses kafka-manager `{release_tag}`. No update needed.")
+              raise SystemExit(0)
+
+          if not pull_request and head_sha and head_sha != base_sha:
+              delete_previous_branch(head_sha)
+              head_sha = None
+          if head_sha is None:
+              api(
+                  f"{root}/git/refs", "POST",
+                  {"ref": f"refs/heads/{update_branch}", "sha": base_sha},
+              )
+              head_sha = base_sha
+              branch_file = read_file(head_sha)
+
+          blob_sha, branch_text, branch_tag = branch_file
+          title = f"chore(kafka-manager): update dev to {release_tag}"
+          if branch_tag != release_tag:
+              if branch_sha() != head_sha:
+                  fail("The update branch changed before committing; retry.")
+              result = api(
+                  f"{root}/contents/{target}", "PUT",
+                  {
+                      "message": title + "\n\nCo-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>",
+                      "content": base64.b64encode(desired_text.encode("utf-8")).decode("ascii"),
+                      "sha": blob_sha,
+                      "branch": update_branch,
+                  },
+              )
+              head_sha = result["commit"]["sha"]
+
+          for attempt in range(5):
+              commit = api(f"{root}/commits/{head_sha}")
+              if commit["commit"]["verification"]["verified"]:
+                  break
+              if attempt == 4:
+                  fail("GitHub has not verified the bot commit; no ready pull request will be published.")
+              time.sleep(2)
+          verify_branch(head_sha)
+          if branch_sha() != head_sha:
+              fail("The update branch changed after committing; retry.")
+          if api(f"{root}/git/ref/heads/{base_branch}")["object"]["sha"] != base_sha:
+              fail("The base branch changed during the update; retry.")
+
+          body = (
+              f"{marker}\n"
+              f"Updates kafka-manager in **dev** from `{old_tag}` to "
+              f"[`{release_tag}`](https://github.com/{source}/releases/tag/{release_tag}).\n\n"
+              "The image is published before the upstream GitHub release. "
+              "Production is unchanged.\n\n"
+              "Review and merge manually to trigger the existing dev deployment. "
+              "Commits are signed by GitHub; no signing keys or extra secrets are used.\n\n"
+              "Roll back by reverting the image tag change. Disable this workflow "
+              "during rollback to avoid proposing the same release again.\n\n"
+              f"The branch `{update_branch}` is reserved for this automation; "
+              "make manual changes on a separate branch."
+          )
+          if pull_request:
+              if pull_request["title"] != title or pull_request["body"] != body:
+                  api(
+                      f"{root}/pulls/{pull_request['number']}", "PATCH",
+                      {"title": title, "body": body},
+                  )
+          else:
+              pull_request = api(
+                  f"{root}/pulls", "POST",
+                  {"base": base_branch, "head": update_branch, "title": title, "body": body},
+              )
+
+          for attempt in range(5):
+              status = api(f"{root}/pulls/{pull_request['number']}")
+              if status["mergeable"] is True:
+                  break
+              if status["mergeable"] is False:
+                  fail(f"The update PR conflicts with main: {status['html_url']}")
+              if attempt == 4:
+                  fail(f"GitHub has not determined mergeability; inspect {status['html_url']}")
+              time.sleep(2)
+          summary(
+              f"kafka-manager dev: `{old_tag}` -> `{release_tag}`\n\n"
+              f"Pull request: {pull_request['html_url']}\n\n"
+              "Verified bot commit. Manual review and merge required. Production is unchanged."
+          )
+          PY
