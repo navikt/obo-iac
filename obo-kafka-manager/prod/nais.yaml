@@ -19,9 +19,12 @@ spec:
   liveness:
     path: /internal/health/liveness
     initialDelay: 20
+  # Behold én replika så lenge Kafka Manager lagrer innloggingssesjoner
+  # lokalt på hver pod. Med flere replikaer kan innloggingen feile hvis
+  # svaret fra Entra ID havner på en pod som ikke kjenner sesjonen.
   replicas:
-    min: 2
-    max: 2
+    min: 1
+    max: 1
     cpuThresholdPercentage: 75
   resources:
     requests:
