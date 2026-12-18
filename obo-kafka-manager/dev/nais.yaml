@@ -21,7 +21,7 @@ spec:
     initialDelay: 20
   replicas:
     min: 2
-    max: 2  # 1 instance is required since in-memory session management is used
+    max: 2
     cpuThresholdPercentage: 75
   resources:
     requests:
