@@ -6,7 +6,7 @@ metadata:
   labels:
     team: obo
 spec:
-  image: europe-north1-docker.pkg.dev/nais-management-233d/poao/kafka-manager:2026.12.04-08.29-84335e5
+  image: europe-north1-docker.pkg.dev/nais-management-233d/poao/kafka-manager:2026.12.17-08.29-4df3410
   port: 8080
   ingresses:
     - https://obo-kafka-manager.intern.nav.no
@@ -26,9 +26,9 @@ spec:
   resources:
     requests:
       cpu: 50m
-      memory: 320Mi
-    limits:
       memory: 512Mi
+    limits:
+      memory: 1024Mi
   azure:
     application:
       enabled: true
